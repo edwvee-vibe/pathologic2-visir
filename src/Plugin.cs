@@ -68,14 +68,18 @@ namespace Pathologic2Visir
     //    (Placement = Auto / Camera).
     // 7. Holding the game action Block (AimAction) raises the Visir to the eye like a spyglass: the right arm goes into
     //    the full block pose and the model moves from the hand to the camera, eyepiece first. At the eye the hands and
-    //    the Visir are hidden and the camera shader, the sound and the player's Visir parameter come on; on release it
-    //    all goes back.
+    //    the Visir are hidden and the camera shader and the player's Visir parameter come on; on release it all goes
+    //    back.
+    // 8. Folds the model (Unfold): the flaps close over the lens and the lens lies flat between them, as on the
+    //    inventory icon; it unfolds after drawing (or while being raised) and folds when holstered. Procedural: the
+    //    flap and lens bones are turned about the mesh's x on top of the rest pose. The sound (Sound) plays when it
+    //    starts to unfold and to fold.
     [BepInPlugin(Guid, Name, Version)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pathologic2.visir";
         public const string Name = "Pathologic 2 Visir";
-        public const string Version = "0.9.0";
+        public const string Version = "1.0.0";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> ThanksMessage;
@@ -85,6 +89,11 @@ namespace Pathologic2Visir
         internal static ConfigEntry<string> RightArmClip;
         internal static ConfigEntry<float> RightArmAmount;
         internal static ConfigEntry<float> RightArmRaiseTime;
+        internal static ConfigEntry<VisirUnfold> Unfold;
+        internal static ConfigEntry<float> UnfoldDelay;
+        internal static ConfigEntry<float> UnfoldTime;
+        internal static ConfigEntry<float> FoldTime;
+        internal static ConfigEntry<VisirHolsterFold> FoldOnHolster;
         internal static ConfigEntry<VisirPlacement> Placement;
         internal static ConfigEntry<Vector3> HandlePoint;
         internal static ConfigEntry<Vector3> FistPoint;
@@ -135,7 +144,7 @@ namespace Pathologic2Visir
             Log = Logger;
             // The settings a player may want to change come first, in a section of their own ("1. ..." sorts before the
             // others in the file); the rest is for tuning the model and the animations.
-            Sound = Config.Bind(MainSection, "Sound", false, "Play the unused sound vizir_on_off_sound when the Visir reaches the eye and when it is lowered. " +
+            Sound = Config.Bind(MainSection, "Sound", false, "Play the unused sound vizir_on_off_sound when the Visir starts to unfold and to fold. " +
                 "Off by default: it is a grating sound, better left off.");
             SoundVolume = Config.Bind(MainSection, "SoundVolume", 1f, new ConfigDescription("Volume of that sound.", new AcceptableValueRange<float>(0f, 1f)));
             StaminaDrainRelativeToRunning = Config.Bind(MainSection, "StaminaDrainRelativeToRunning", 0.5f, new ConfigDescription(
@@ -198,7 +207,26 @@ namespace Pathologic2Visir
                 new AcceptableValueRange<float>(0f, 1f)));
             RightArmRaiseTime = Config.Bind("Animation", "RightArmRaiseTime", 0.35f, new ConfigDescription(
                 "Seconds to raise / lower the right arm when drawing / holstering.", new AcceptableValueRange<float>(0.05f, 2f)));
-            AimTime = Config.Bind("Aim", "AimTime", 0.45f, new ConfigDescription(
+            Unfold = Config.Bind(MainSection, "Unfold", VisirUnfold.OnDraw,
+                "The model is made to fold: its two flaps close over the lens, which lies flat between them on its pins (that is " +
+                "how the inventory icon shows it). OnDraw: drawn folded, it unfolds a moment later (UnfoldDelay) and folds " +
+                "again when holstered. OnAim: folded in the hand, it unfolds while being raised to the eye and folds when " +
+                "lowered. AlwaysOpen: always open, as the mesh is (earlier versions).");
+            UnfoldDelay = Config.Bind(MainSection, "UnfoldDelay", 0.5f, new ConfigDescription(
+                "Unfold = OnDraw: seconds after drawing before the Visir starts to unfold.", new AcceptableValueRange<float>(0f, 3f)));
+            UnfoldTime = Config.Bind(MainSection, "UnfoldTime", 1f, new ConfigDescription(
+                "Seconds to unfold: the flaps open and the lens turns up on its pins together, on one curve (on any other the " +
+                "lens would go through the flaps). Raising the Visir to the eye speeds it up to finish by the time it is there.",
+                new AcceptableValueRange<float>(0.05f, 5f)));
+            FoldTime = Config.Bind(MainSection, "FoldTime", 0.5f, new ConfigDescription(
+                "Seconds to fold.", new AcceptableValueRange<float>(0.05f, 5f)));
+            FoldOnHolster = Config.Bind(MainSection, "FoldOnHolster", VisirHolsterFold.Lower,
+                "How the Visir folds when holstered (the draw key, the holster key or another weapon). The hand's holster " +
+                "animation takes it out of view within a few frames, so folding along with it is not seen. Lower: the mod " +
+                "itself lowers the Visir out of view over FoldTime, slowly at first, while it folds; then the hand's " +
+                "animation plays unseen. FoldFirst: it folds in the hand, then the hand goes down. WithHand: it folds while " +
+                "the hand goes down (mostly unseen). Lower and FoldFirst make holstering about FoldTime longer.");
+            AimTime =Config.Bind(MainSection, "AimTime", 0.45f, new ConfigDescription(
                 "Seconds to raise the Visir from the hand to the eye (and to lower it back).", new AcceptableValueRange<float>(0.1f, 3f)));
             AimArmAmount = Config.Bind("Aim", "AimArmAmount", 1f, new ConfigDescription(
                 "How far the right arm goes into the RightArmClip pose when the Visir is at the eye (RightArmAmount when it is not).",
@@ -265,7 +293,7 @@ namespace Pathologic2Visir
                 "at 2450 (the last opaque queue) the glass is included in the camera's motion vector pass. 0 = leave it as it is.",
                 new AcceptableValueRange<int>(0, 5000)));
             ShowMessages = Config.Bind("General", "ShowMessages", true, "On-screen messages.");
-            DumpMotionVectorsKey = Config.Bind("Debug", "DumpMotionVectorsKey", new KeyboardShortcut(KeyCode.Alpha5, KeyCode.LeftShift),
+            DumpMotionVectorsKey = Config.Bind("Debug", "DumpMotionVectorsKey", new KeyboardShortcut(KeyCode.Alpha5, KeyCode.LeftAlt),
                 "Save the main camera's motion vectors (what DLSS / TAA use) of the next frame as a picture " +
                 "to BepInEx/visir-debug/ (grey = no motion, colour = motion; the Visir should stand out while turning).");
             VerboseLog = Config.Bind("General", "VerboseLog", true,
@@ -576,6 +604,20 @@ namespace Pathologic2Visir
         None
     }
 
+    public enum VisirUnfold
+    {
+        OnDraw,
+        OnAim,
+        AlwaysOpen
+    }
+
+    public enum VisirHolsterFold
+    {
+        Lower,
+        FoldFirst,
+        WithHand
+    }
+
     public enum VisirPose
     {
         Lockpick,
@@ -686,6 +728,33 @@ namespace Pathologic2Visir
         private static bool eyeRollChosen;
         private static float eyepieceZ = -0.1f;
         private static float lensZ = 0.1f;
+        // Folding (Unfold): 0 = folded, 1 = open as the mesh is. The bones turn by SmoothStep of it, all on one curve.
+        // The flaps are opened by 18 degrees in the rest pose (Bot_lnt's rest rotation is 17.9 degrees about x), turning
+        // them back about their hinges (the bones' origins) closes them on the mesh's axis; the lens then lies flat inside
+        // after 90 degrees about its pins (Lens_jnt's origin). Worked out offline from the mesh: with both on the same
+        // curve the lens clears the flaps everywhere (closest, 0.2 mm in mesh units, around 55 %); with the lens ahead
+        // of the flaps it goes through them.
+        private const float FlapFoldAngle = 18f;
+        private const float LensFoldAngle = 90f;
+        private static float unfold = 1f;
+        private static float drawnAt;
+        // Holstering: the hand's holster animation waits until the Visir has folded (FoldBeforeHolster).
+        private static bool holsterAnimationPending;
+        // FoldOnHolster = Lower: the Visir is moved down out of view by the mod while it folds.
+        // The Visir is ~0.17 m from the camera: 0.12 m down takes it out of view. It starts moving a quarter of the way
+        // into the folding, easing in.
+        private const float LowerDistance = 0.12f;
+        private const float LowerStartAt = 0.25f;
+        private const float LowerTilt = 20f;
+        private const float LowerHolsterTail = 0.3f;
+        private static bool lowering;
+        private static float lowerStart;
+        private static float lowerDuration = 0.5f;
+        private static float LowerProgress => Mathf.Clamp01((Time.time - lowerStart) / lowerDuration);
+        private static float unfoldTarget = 1f;
+        private static int topFlapBone = -1;
+        private static int bottomFlapBone = -1;
+        private static int lensBone = -1;
 
         internal static bool UseVisirLayer => Plugin.Pose.Value == VisirPose.VisirLayer;
 
@@ -749,8 +818,17 @@ namespace Pathologic2Visir
                 animator.ResetTrigger("Triggers/Holster");
                 animator.SetTrigger("Triggers/Unholster");
             }
+            if (phase == Phase.None)
+            {
+                // Out of the pocket folded; drawn again while being holstered, it goes on from where it is.
+                unfold = Plugin.Unfold.Value == VisirUnfold.AlwaysOpen ? 1f : 0f;
+                unfoldTarget = unfold;
+            }
             phase = Phase.Drawing;
             phaseStart = Time.time;
+            drawnAt = Time.time;
+            holsterAnimationPending = false;
+            lowering = false;
             drawRequestedAt = -100f;
             loggedEye = false;
             loggedStamina = false;
@@ -785,22 +863,29 @@ namespace Pathologic2Visir
             Plugin.Log.LogInfo("Switch-off: PlayerVisirWeaponController.Shutdown called");
             aimActionHeld = false;
             aim = 0f;
-            StopLooking(sound: looking);
-            if (pose == VisirPose.VisirLayer)
+            StopLooking();
+            phase = Phase.Holstering;
+            phaseStart = Time.time;
+            // The borrowed holster animation takes the hand out of view within a few frames, so folding along with it
+            // would not be seen: the Visir folds in the hand first, then the hand goes down.
+            VisirHolsterFold foldMode = Plugin.FoldOnHolster.Value;
+            holsterAnimationPending = foldMode != VisirHolsterFold.WithHand && Plugin.Unfold.Value != VisirUnfold.AlwaysOpen &&
+                                      unfold > 0f && placedAt != VisirPlacement.Camera && CtlGeometryVisible(ctl);
+            lowering = holsterAnimationPending && foldMode == VisirHolsterFold.Lower;
+            if (lowering)
             {
-                if (visirLayer >= 0)
-                {
-                    animator.SetInteger(ControlHash, 0);
-                    animator.CrossFadeInFixedTime(VisirHolsterHash, 0.1f, visirLayer);
-                }
+                lowerStart = Time.time;
+                lowerDuration = Mathf.Max(0.2f, unfold * Plugin.FoldTime.Value);
+                Plugin.Log.LogInfo($"Switch-off: lowering the Visir out of view while it folds ({lowerDuration:0.##} s), then the holster animation");
+            }
+            else if (holsterAnimationPending)
+            {
+                Plugin.Log.LogInfo($"Switch-off: folding first ({unfold * Plugin.FoldTime.Value:0.##} s), then the holster animation");
             }
             else
             {
-                animator.ResetTrigger("Triggers/Unholster");
-                animator.SetTrigger("Triggers/Holster");
+                StartHolsterAnimation();
             }
-            phase = Phase.Holstering;
-            phaseStart = Time.time;
             // Shutdown hides the model at once; keep it in the hand while the holster animation plays. In front of the
             // camera it would hang in the air while the hand goes down, so there it goes at once.
             if (placedAt == VisirPlacement.Camera)
@@ -865,7 +950,9 @@ namespace Pathologic2Visir
             }
             bool geometry = CtlGeometryVisible(ctl);
             float fxTarget = 0f;
-            armRaiseTarget = (phase == Phase.Drawing || phase == Phase.Holding) && pose != VisirPose.VisirLayer ? 1f : 0f;
+            bool raising = false;
+            armRaiseTarget = (phase == Phase.Drawing || phase == Phase.Holding || (phase == Phase.Holstering && holsterAnimationPending)) &&
+                             pose != VisirPose.VisirLayer ? 1f : 0f;
             switch (phase)
             {
                 case Phase.None:
@@ -924,6 +1011,7 @@ namespace Pathologic2Visir
                                      modelShown && placementChecked && PlayerUtility.IsPlayerCanControlling &&
                                      (aim > 0f || HasStamina());
                     TickAim(aimWanted);
+                    raising = aimWanted;
                     TickStamina(aimWanted && aim > 0f);
                     if (looking)
                     {
@@ -934,8 +1022,36 @@ namespace Pathologic2Visir
                 case Phase.Holstering:
                     if (ReferenceEquals(currentController, ctl))
                     {
+                        if (holsterAnimationPending)
+                        {
+                            // Drawn again before the hand went down: it never left.
+                            holsterAnimationPending = false;
+                            lowering = false;
+                        }
                         phase = Phase.Holding;
                         break;
+                    }
+                    if (holsterAnimationPending && currentController is EmptyWeaponController)
+                    {
+                        if (geometry && (lowering ? LowerProgress < 1f : unfold > 0f))
+                        {
+                            // Still folding in the hand: keep the hand pose as while holding.
+                            if (pose != VisirPose.VisirLayer && poseLayer >= 0 && !Mathf.Approximately(animator.GetLayerWeight(poseLayer), 1f))
+                            {
+                                animator.SetLayerWeight(poseLayer, 1f);
+                            }
+                            if (pose != VisirPose.VisirLayer)
+                            {
+                                DriveMovementParameters();
+                            }
+                            break;
+                        }
+                        StartHolsterAnimation();
+                        if (lowering)
+                        {
+                            // Out of view already: only the end of the hand's animation is left to wait for.
+                            phaseStart = Time.time - Mathf.Max(0f, HolsterTime - LowerHolsterTail);
+                        }
                     }
                     if (!(currentController is EmptyWeaponController))
                     {
@@ -964,8 +1080,9 @@ namespace Pathologic2Visir
             if (phase != Phase.Drawing && phase != Phase.Holding && (looking || aim > 0f))
             {
                 aim = 0f;
-                StopLooking(sound: false);
+                StopLooking();
             }
+            TickUnfold(raising);
             UpdateVisibility();
             TickFirstLookLog();
             fx = Mathf.MoveTowards(fx, fxTarget, Time.unscaledDeltaTime / FxFadeTime);
@@ -983,6 +1100,82 @@ namespace Pathologic2Visir
             {
                 animator.SetInteger(ControlHash, ControlVisir); // reset by ResetAnimator / Rebind
             }
+        }
+
+        private static void StartHolsterAnimation()
+        {
+            holsterAnimationPending = false;
+            phaseStart = Time.time;
+            if (pose == VisirPose.VisirLayer)
+            {
+                if (visirLayer >= 0)
+                {
+                    animator.SetInteger(ControlHash, 0);
+                    animator.CrossFadeInFixedTime(VisirHolsterHash, 0.1f, visirLayer);
+                }
+            }
+            else
+            {
+                animator.ResetTrigger("Triggers/Unholster");
+                animator.SetTrigger("Triggers/Holster");
+            }
+        }
+
+        // --- folding ---
+
+        private static void TickUnfold(bool raising)
+        {
+            VisirUnfold mode = Plugin.Unfold.Value;
+            float target;
+            if (mode == VisirUnfold.AlwaysOpen)
+            {
+                target = 1f;
+            }
+            else if (phase == Phase.Drawing || phase == Phase.Holding)
+            {
+                target = mode == VisirUnfold.OnDraw
+                    ? (Time.time - drawnAt >= Plugin.UnfoldDelay.Value ? 1f : 0f)
+                    : (raising || aim > 0f ? 1f : 0f);
+            }
+            else
+            {
+                target = 0f;
+            }
+            if (target != unfoldTarget)
+            {
+                unfoldTarget = target;
+                if (Plugin.VerboseLog.Value)
+                {
+                    Plugin.Log.LogInfo($"Visir {(target > 0f ? "unfolding" : "folding")} from {unfold:0.##} ({phase}, {mode})");
+                }
+                // The sound goes with the opening and the closing, when they are seen.
+                if (mode != VisirUnfold.AlwaysOpen && unfold != target && pivot != null && pivot.VisirGeometry != null &&
+                    pivot.VisirGeometry.activeInHierarchy)
+                {
+                    PlaySound();
+                }
+            }
+            if (mode == VisirUnfold.AlwaysOpen)
+            {
+                unfold = 1f;
+                return;
+            }
+            float rate;
+            if (target > unfold)
+            {
+                rate = 1f / Mathf.Max(0.05f, Plugin.UnfoldTime.Value);
+                if (raising)
+                {
+                    // Be open by the time it is at the eye.
+                    float left = Mathf.Max(0.05f, Plugin.AimTime.Value) * (1f - aim);
+                    rate = Mathf.Max(rate, (1f - unfold) / Mathf.Max(left, Time.deltaTime));
+                }
+            }
+            else
+            {
+                rate = 1f / Mathf.Max(0.05f, Plugin.FoldTime.Value);
+            }
+            unfold = Mathf.MoveTowards(unfold, target, rate * Time.deltaTime);
         }
 
         // --- the right arm pose, after the animator ---
@@ -1013,6 +1206,7 @@ namespace Pathologic2Visir
             {
                 ApplyPlacement();
                 ApplyAim();
+                ApplyLowering();
                 ApplyVisirRestPose();
             }
         }
@@ -1078,8 +1272,10 @@ namespace Pathologic2Visir
         private static void Finish(bool callSwitchOff, bool touchPoseLayer = true)
         {
             phase = Phase.None;
+            holsterAnimationPending = false;
+            lowering = false;
             aim = 0f;
-            StopLooking(sound: false);
+            StopLooking();
             UpdateVisibility();
             UnregisterAim();
             // Another weapon's arm from now on.
@@ -1155,7 +1351,7 @@ namespace Pathologic2Visir
         private static void Unbind()
         {
             aim = 0f;
-            StopLooking(sound: false);
+            StopLooking();
             phase = Phase.None;
             UpdateVisibility();
             UnregisterAim();
@@ -1254,7 +1450,15 @@ namespace Pathologic2Visir
             visirBones = bones;
             visirRestPos = pos;
             visirRestRot = rot;
+            topFlapBone = Array.FindIndex(bones, b => b.name == "Top_lnt");
+            bottomFlapBone = Array.FindIndex(bones, b => b.name == "Bot_lnt");
+            lensBone = Array.FindIndex(bones, b => b.name == "Lens_jnt");
             Plugin.Log.LogInfo("Visir rest pose from bind poses:" + sb);
+            if (topFlapBone < 0 || bottomFlapBone < 0 || lensBone < 0)
+            {
+                Plugin.Log.LogWarning($"Visir folding: bones Top_lnt {topFlapBone}, Bot_lnt {bottomFlapBone}, Lens_jnt {lensBone} (-1 = not found); " +
+                                      "those not found stay open");
+            }
         }
 
         private static float cameraScale = 1f;
@@ -1324,6 +1528,24 @@ namespace Pathologic2Visir
                 }
                 b.localPosition = visirRestPos[i];
                 b.localRotation = visirRestRot[i];
+            }
+            if (unfold >= 1f)
+            {
+                return;
+            }
+            // The flaps' and the lens' parent is Visir_base_jnt, whose rest pose is the mesh's own frame, so a turn about
+            // the parent's x put before the rest rotation is a turn about the mesh's x through the bone's origin.
+            float closed = 1f - Mathf.SmoothStep(0f, 1f, unfold);
+            Fold(topFlapBone, FlapFoldAngle * closed);
+            Fold(bottomFlapBone, -FlapFoldAngle * closed);
+            Fold(lensBone, LensFoldAngle * closed);
+        }
+
+        private static void Fold(int bone, float angle)
+        {
+            if (bone >= 0)
+            {
+                visirBones[bone].localRotation = Quaternion.AngleAxis(angle, Vector3.right) * visirRestRot[bone];
             }
         }
 
@@ -1713,7 +1935,7 @@ namespace Pathologic2Visir
             float time = Mathf.Max(0.05f, Plugin.AimTime.Value);
             if (!wanted && looking)
             {
-                StopLooking(sound: true);
+                StopLooking();
             }
             aim = Mathf.MoveTowards(aim, wanted ? 1f : 0f, Time.deltaTime / time);
             if (aim <= 0f)
@@ -1747,7 +1969,6 @@ namespace Pathologic2Visir
                 firstLookFrames = 8;
             }
             UpdateVisibility();
-            PlaySound();
             if (Plugin.VerboseLog.Value)
             {
                 Plugin.Log.LogInfo("Aim: raised, looking through the Visir");
@@ -1801,7 +2022,7 @@ namespace Pathologic2Visir
             }
         }
 
-        private static void StopLooking(bool sound)
+        private static void StopLooking()
         {
             if (!looking)
             {
@@ -1809,10 +2030,6 @@ namespace Pathologic2Visir
             }
             looking = false;
             UpdateVisibility();
-            if (sound)
-            {
-                PlaySound();
-            }
             if (Plugin.VerboseLog.Value)
             {
                 Plugin.Log.LogInfo("Aim: lowered from the eye");
@@ -1841,6 +2058,26 @@ namespace Pathologic2Visir
 
         // After the hand placement: moves the model (in world space) from where the hand holds it towards the eye, its
         // eyepiece at EyeOffset from the camera and the lens pointing ahead.
+        // FoldOnHolster = Lower: on top of the hand placement (set anew every frame), move the Visir down and a little
+        // right in the camera's frame, easing in so that the folding is seen first, and tilt it a little.
+        private static void ApplyLowering()
+        {
+            if (!lowering || rig == null || placedAt != VisirPlacement.Hand)
+            {
+                return;
+            }
+            Camera cam = GameCamera.Instance != null ? GameCamera.Instance.Camera : null;
+            if (cam == null)
+            {
+                return;
+            }
+            float p = Mathf.Clamp01((LowerProgress - LowerStartAt) / (1f - LowerStartAt));
+            float e = p * p;
+            Transform c = cam.transform;
+            rig.position += (-c.up + 0.2f * c.right) * (LowerDistance * e);
+            rig.rotation = Quaternion.AngleAxis(LowerTilt * e, c.right) * rig.rotation;
+        }
+
         private static void ApplyAim()
         {
             if (aim <= AimLeaveHand || rig == null)

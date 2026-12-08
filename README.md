@@ -5,13 +5,19 @@ Plaguefinder), a device that was cut from Pathologic 2. It makes plague clouds v
 Bachelor had one.
 
 The mod takes the original model, colour filter and sound left in the game (the sound is off by default, as it gets
-annoying) and adds what they were missing:
+annoying), and the bones the model was rigged with for folding and unfolding, which no animation ever used, and
+adds what they were missing:
 
-1. Animation (without the hands for now). Press `5` and the Visir appears on screen.
+1. The Visir unfolds and folds. Press `5` and it appears on screen folded, as on its inventory icon, then opens: the
+   flaps part and the lens turns up between them. Put away, it folds again as it goes down.
 2. Hold the right mouse button (block) and the Visir is raised to the eye and switched on.
 3. While it is on, plague clouds are highlighted, and, to make it worth using, the moving ones slow down. All plague
    clouds are also seen from farther away through the Visir (configurable).
 4. By default using it costs stamina, to make up for what the player gains (configurable, or can be turned off).
+
+There are no hand animations, and there won't be: the hands are hidden while the Visir is out, and only the Visir
+itself is seen. The game's own hand animations for it were made for an older rig and move nothing, and it is not
+clear how to show the unfolding with the hands in the way (one hand would have to turn the lens on its pin).
 
 ## Requirements
 
@@ -24,14 +30,15 @@ annoying) and adds what they were missing:
 2. Extract `Pathologic2Visir-<version>.zip` into the game folder. The plugin ends up in
    `BepInEx\plugins\pathologic2-visir\Pathologic2Visir.dll`.
 3. Start the game. `BepInEx\LogOutput.log` should contain the lines
-   `Pathologic 2 Visir 0.9.0: DrawKey=Alpha5, ThanksMessage=True, StaminaDrainRelativeToRunning=0,5, HandPose=Knife, RightArmPose=True (...), ...`.
+   `Pathologic 2 Visir 1.0.0: DrawKey=Alpha5, ThanksMessage=True, StaminaDrainRelativeToRunning=0,5, HandPose=Knife, RightArmPose=True (...), ...`.
 
 The mod doesn't modify game files. To uninstall, delete the `BepInEx\plugins\pathologic2-visir` folder
 (see "Saves" below).
 
 ## Usage
 
-The Visir is not an inventory item and takes no slot: press **5** to draw it. The first time in a game you get the
+The Visir is not an inventory item and takes no slot: press **5** to draw it. It comes out folded and opens in a
+second: the flaps part and the lens turns up between them (`Unfold`). Put away, it folds as it goes down. The first time in a game you get the
 game's "item received" notification with the Visir's icon and, outside The Marble Nest, "Thanks, Daniel" in big
 letters in the middle of the screen (`ThanksMessage`).
 
@@ -64,12 +71,20 @@ Stored in `BepInEx\config\pathologic2.visir.cfg` (created on the first start). M
 `Alpha5 + LeftAlt`, vectors like `{"x":0.12,"y":-0.1,"z":0.34}`. Edit the file while the game runs and press
 `Ctrl + 5` to apply.
 
-The settings you may want to change are at the top of the file, in the section `[1. Main]`:
+The settings you may want to change are at the top of the file, in the section `[1. Main]`: the sound, the
+unfolding and folding of the Visir (when, how fast, with what delay), how fast it is raised to the eye, stamina
+and the plague clouds.
 
 | Key | Default | Description |
 |---|---|---|
-| `Sound` | `false` | Play the game's unused `vizir_on_off_sound` when the Visir reaches the eye and when it is lowered. Off by default because the sound is really grating: you can turn it on, but you'd better not. |
+| `Sound` | `false` | Play the game's unused `vizir_on_off_sound` when the Visir starts to unfold and to fold. Off by default because the sound is really grating: you can turn it on, but you'd better not. |
 | `SoundVolume` | `1` | Volume of that sound. |
+| `Unfold` | `OnDraw` | When the Visir opens. It is drawn folded (flaps closed over the lens, as on the inventory icon). `OnDraw`: it unfolds a moment after drawing (`UnfoldDelay`). `OnAim`: folded in the hand, it unfolds while being raised to the eye and folds when lowered. `AlwaysOpen`: always open, no folding. |
+| `UnfoldDelay` | `0.5` | With `OnDraw`: seconds after drawing before it starts to unfold (by then the hand has brought it into view). |
+| `UnfoldTime` | `1` | Seconds to unfold. Raising it to the eye speeds this up so it is open by the time it gets there. |
+| `FoldTime` | `0.5` | Seconds to fold; with `FoldOnHolster = Lower` also how long it takes to go down out of view. |
+| `FoldOnHolster` | `Lower` | How it folds when holstered (the draw key, the holster key or another weapon). The hand's holster animation takes it out of view within a few frames, so folding along with it is not seen. `Lower`: the mod itself lowers the Visir out of view over `FoldTime`, slowly at first, while it folds; then the hand's animation plays unseen. `FoldFirst`: it folds in the hand, then the hand goes down. `WithHand`: it folds while the hand goes down (mostly unseen). `Lower` and `FoldFirst` make holstering about `FoldTime` longer. |
+| `AimTime` | `0.45` | Seconds to raise the Visir from the hand to the eye (and to lower it back). |
 | `StaminaDrainRelativeToRunning` | `0.5` | Stamina drain while looking through the Visir (and raising it), as a part of the drain while running: 0.5 = half, 1 = the same. Running drains 0.04 of the bar per second (0.02 in The Marble Nest) times the difficulty's `Stamina_Drain`, so this follows the difficulty too. Stamina doesn't recover meanwhile. When it runs out the Visir is lowered as if you let go of the button; with no stamina it can't be raised. `0` = no stamina use. |
 | `StaticCloudDistance` | `50` | Standing plague clouds show up when the player is closer than this: static ones (the game: 10 m, and only with the lamp off; the lamp rule stays) and waiting ambush ones (the game: invisible until they attack from 6 m; they still attack only from 6 m). |
 | `FlyingCloudRevealScale` | `2` | Flying plague clouds show up from this many times farther: waiting bullet ones (the game: when they hear the player within 50 m, and then they fly at him; they still do that only from 50 m) and patrolling ones (the game: 15 m). |
@@ -86,7 +101,7 @@ The rest, in the other sections, tunes the model, the animations and the effects
 | General | `ShowMessages` | `true` | On-screen messages. |
 | General | `VerboseLog` | `true` | Log every step of drawing and holstering. |
 | Debug | `SpawnCloudKey` | none | Put a `plaguecloud_static` prefab (visual only, Attack look) in front of the camera for 60 s, to try `CloudTint`. |
-| Debug | `DumpMotionVectorsKey` | `Alpha5 + LeftShift` | Save the main camera's motion vectors of the next frame to `BepInEx/visir-debug/motion-*.png` (0.5 grey = still, red / green = x / y motion x40). |
+| Debug | `DumpMotionVectorsKey` | `Alpha5 + LeftAlt` | Save the main camera's motion vectors of the next frame to `BepInEx/visir-debug/motion-*.png` (0.5 grey = still, red / green = x / y motion x40). |
 | Keys | `DrawKey` | `Alpha5` | Draw / holster the Visir. |
 | Keys | `ReloadKey` | `Alpha5 + LeftControl` | Re-read the config and apply the model / pose settings. |
 | Keys | `AimAction` | `Block` | Game action that raises the Visir to the eye while held: `Block` (right mouse button, or whatever it is bound to), `Fire` or `None`. |
@@ -96,7 +111,6 @@ The rest, in the other sections, tunes the model, the animations and the effects
 | Animation | `RightArmClip` | `1st_Burakh_Hands_Block_Loop` | Clip of the hands animator the pose comes from: the block clips are `1st_Burakh_Hands_Block_Loop` (fists), `1st_Burakh_Knife_Block`, `1st_Burakh_Scalpel_Block_Loop`, `1st_Burakh_Lockpick_Block`. |
 | Animation | `RightArmAmount` | `0.5` | How far into that pose: 0 = the `HandPose` animations only, 1 = the full block (the fist in the middle of the screen). |
 | Animation | `RightArmRaiseTime` | `0.35` | Seconds to raise / lower the arm when drawing / holstering. |
-| Aim | `AimTime` | `0.45` | Seconds from the hand to the eye (and back). |
 | Aim | `AimArmAmount` | `1` | How far the right arm goes into the `RightArmClip` pose with the Visir at the eye. |
 | Aim | `EyeOffset` | `0, 0.025, 0.1` | Raised: `z` is the eyepiece's distance from the camera, metres; `x`, `y` (right, up) only with `LensScreenY` below 0. |
 | Aim | `LensScreenY` | `0.5` | Raised, the Visir lies along the line of sight through the centre of its lens, and that centre is at this screen height in the middle across: 0.5 = the centre of the screen, where the eyepiece view is (0 bottom, 1 top). Below 0: `EyeOffset` instead, the Visir pointing straight ahead. |
@@ -126,7 +140,9 @@ The Visir was cut, but most of it is still in the game files; only the part that
   **why** was this made at all? And by whom?"*, and its inventory icons. Nothing in the game or its scripts gives it,
   and its template (a `StorableComponent` with no groups) can't be equipped.
 - **The model** `Visir_Geo`, rigged to the player's right hand (bones under `Object_jnt_R`, where the knife is held):
-  an eyepiece cup with two flaps, a narrow handle, a knurled ring and a frame with the lens.
+  an eyepiece cup with two flaps, a narrow handle, a knurled ring and a frame with the lens. It is made to fold:
+  the flaps and the lens have bones of their own, the flaps have cut-outs for the lens' pins, and the inventory icons
+  (`visir_close_4_*`) show it folded. No animation ever folds it, and the mesh itself is open.
 - **Two hand animations**, `Visor_Enter` / `Visor_Exit`, in the hands animator layer `Visir Layer`. They were made
   for an older hands rig and move nothing on the current one.
 - **A weapon in the code**: `WeaponKind.Visir` with its own `PlayerVisirWeaponController`, which shows the model and
@@ -184,6 +200,13 @@ Pathologic; the highlighted, slower and farther-seen plague clouds are the mod's
   `GripAngles` about it. Along the mesh's `z`: the eyepiece cup and the flaps `Top_lnt` / `Bot_lnt` at -0.10, the narrow
   handle (radius ~0.02) to -0.04, the knurled ring (~0.05) at -0.03..-0.01, the frame with the lens (`Lens_jnt`,
   ~0.07) at +0.03..+0.10.
+- **Folding.** The flaps `Top_lnt` / `Bot_lnt` are open by 18 degrees in the rest pose (`Bot_lnt`'s rest rotation is
+  17.9 degrees about `x`); turned back about their hinges (the bones' origins) they close on the mesh's axis. The
+  lens, turned 90 degrees about its pins (`Lens_jnt`), then lies flat between them. After the rest pose the mod puts
+  these turns, scaled by how far the Visir is unfolded, before the bones' rest rotations (their parent,
+  `Visir_base_jnt`, is in the mesh's own frame). The flaps and the lens move together on one smoothstep curve: worked
+  out from the mesh, the lens then clears the flaps all the way (closest around the middle), while a lens ahead of the
+  flaps goes through them.
 - **Raising to the eye.** The mod listens to the game action `Block` (`GameActionService`, as the weapon controllers
   do), so the game's bindings apply. While it is held, over `AimTime`, the right arm goes from `RightArmAmount` to
   `AimArmAmount` of the block pose, and the model leaves the hand and moves, in world space, to its place at the eye:
